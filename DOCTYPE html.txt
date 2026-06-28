@@ -1,0 +1,877 @@
+﻿<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#1F2A24" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Cahier de Stock" />
+<title>Cahier de Stock — Fournitures scolaires</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%231F2A24%22/><text x=%2250%22 y=%2266%22 font-size=%2255%22 text-anchor=%22middle%22 fill=%22%23FBF3E3%22 font-family=%22sans-serif%22>C</text></svg>">
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%231F2A24%22/><text x=%2250%22 y=%2266%22 font-size=%2255%22 text-anchor=%22middle%22 fill=%22%23FBF3E3%22 font-family=%22sans-serif%22>C</text></svg>">
+<link rel="manifest" id="pwa-manifest">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Space Grotesk', sans-serif; }
+  select, input, button { font-family: 'Space Grotesk', sans-serif; }
+  input:focus, select:focus, button:focus-visible { outline: 3px solid #2A6F6F; outline-offset: 1px; }
+  ::placeholder { color: #B8AE99; }
+  .ms-row:hover { background: #FBF3E3 !important; }
+  .icon-btn:hover { opacity: 0.75; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useMemo, useEffect } = React;
+
+// ---------- Stockage local ----------
+const STORAGE_KEY = "cahier-stock-v1";
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return null;
+}
+
+function saveState(state) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (e) {}
+}
+
+// ---------- Données par défaut ----------
+const DEFAULT_DESIGNATIONS = [
+  "Cahier 100 pages","Cahier 200 pages","Stylo bleu","Stylo rouge","Stylo noir",
+  "Crayon graphite","Gomme","Règle 30cm","Compas","Equerre","Rapporteur",
+  "Classeur A4","Pochette plastique","Colle bâton","Ciseaux",
+  "Feutres couleur (boîte)","Marqueur tableau","Craie","Calculatrice","Tippex",
+];
+
+const DEFAULT_STOCK_INITIAL = {
+  "Cahier 100 pages": 80, "Cahier 200 pages": 60, "Stylo bleu": 150, "Stylo rouge": 90,
+  "Stylo noir": 100, "Crayon graphite": 70, "Gomme": 50, "Règle 30cm": 40, "Compas": 25,
+  "Equerre": 20, "Rapporteur": 20, "Classeur A4": 35, "Pochette plastique": 200,
+  "Colle bâton": 45, "Ciseaux": 15, "Feutres couleur (boîte)": 30, "Marqueur tableau": 18,
+  "Craie": 60, "Calculatrice": 12, "Tippex": 22,
+};
+
+const DEFAULT_MOUVEMENTS = [];
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function generateDateOptions() {
+  const dates = [];
+  const today = new Date();
+  for (let i = 0; i < 60; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    dates.push(d.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+function formatDate(iso) {
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+const DATE_OPTIONS = generateDateOptions();
+
+function App() {
+  const persisted = loadState();
+  const [screen, setScreen] = useState("saisie");
+  const [designations, setDesignations] = useState(persisted?.designations || DEFAULT_DESIGNATIONS);
+  const [stockInitial, setStockInitial] = useState(persisted?.stockInitial || DEFAULT_STOCK_INITIAL);
+  const [mouvements, setMouvements] = useState(persisted?.mouvements || DEFAULT_MOUVEMENTS);
+  const [form, setForm] = useState({
+    date: todayIso(),
+    designation: (persisted?.designations || DEFAULT_DESIGNATIONS)[0] || "",
+    entree: "",
+    sortie: "",
+  });
+  const [toast, setToast] = useState(null);
+  const [showGestion, setShowGestion] = useState(false);
+
+  useEffect(() => {
+    saveState({ designations, stockInitial, mouvements });
+  }, [designations, stockInitial, mouvements]);
+
+  function showToast(type, msg) {
+    setToast({ type, msg });
+    setTimeout(() => setToast(null), 2600);
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    const entree = Number(form.entree) || 0;
+    const sortie = Number(form.sortie) || 0;
+    if (!form.designation) {
+      showToast("error", "Choisissez une désignation.");
+      return;
+    }
+    if (entree === 0 && sortie === 0) {
+      showToast("error", "Indiquez une entrée ou une sortie avant d'enregistrer.");
+      return;
+    }
+    setMouvements((prev) => [
+      ...prev,
+      { id: Date.now(), date: form.date, designation: form.designation, entree, sortie },
+    ]);
+    showToast("success", `Mouvement enregistré pour ${form.designation}.`);
+    setForm((f) => ({ ...f, entree: "", sortie: "" }));
+  }
+
+  // ---------- Gestion des désignations ----------
+  function addDesignation(name, stock) {
+    const clean = name.trim();
+    if (!clean) return showToast("error", "Le nom de l'article est vide.");
+    if (designations.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+      return showToast("error", "Cet article existe déjà dans la liste.");
+    }
+    setDesignations((prev) => [...prev, clean]);
+    setStockInitial((prev) => ({ ...prev, [clean]: Number(stock) || 0 }));
+    showToast("success", `"${clean}" ajouté à la liste des désignations.`);
+  }
+
+  function renameDesignation(oldName, newName) {
+    const clean = newName.trim();
+    if (!clean || clean === oldName) return;
+    if (designations.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+      return showToast("error", "Un article porte déjà ce nom.");
+    }
+    setDesignations((prev) => prev.map((d) => (d === oldName ? clean : d)));
+    setStockInitial((prev) => {
+      const next = { ...prev };
+      next[clean] = next[oldName] ?? 0;
+      delete next[oldName];
+      return next;
+    });
+    setMouvements((prev) => prev.map((m) => (m.designation === oldName ? { ...m, designation: clean } : m)));
+    if (form.designation === oldName) setForm((f) => ({ ...f, designation: clean }));
+    showToast("success", `"${oldName}" renommé en "${clean}".`);
+  }
+
+  function updateStockInitial(name, stock) {
+    setStockInitial((prev) => ({ ...prev, [name]: Number(stock) || 0 }));
+  }
+
+  function removeDesignation(name) {
+    const used = mouvements.some((m) => m.designation === name);
+    if (used) {
+      return showToast("error", `Impossible de supprimer "${name}" : des mouvements y sont liés.`);
+    }
+    setDesignations((prev) => prev.filter((d) => d !== name));
+    setStockInitial((prev) => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+    if (form.designation === name) {
+      setForm((f) => ({ ...f, designation: designations.find((d) => d !== name) || "" }));
+    }
+    showToast("success", `"${name}" supprimé de la liste.`);
+  }
+
+  // ---------- Calcul de l'inventaire ----------
+  const inventaire = useMemo(() => {
+    const map = {};
+    designations.forEach((d) => {
+      map[d] = { designation: d, stockInitial: stockInitial[d] ?? 0, entree: 0, sortie: 0 };
+    });
+    mouvements.forEach((m) => {
+      if (!map[m.designation]) {
+        map[m.designation] = { designation: m.designation, stockInitial: 0, entree: 0, sortie: 0 };
+      }
+      map[m.designation].entree += m.entree;
+      map[m.designation].sortie += m.sortie;
+    });
+    return Object.values(map)
+      .map((r) => ({ ...r, stockFinal: r.stockInitial + r.entree - r.sortie }))
+      .sort((a, b) => a.designation.localeCompare(b.designation));
+  }, [designations, stockInitial, mouvements]);
+
+  const stats = useMemo(() => {
+    const totalArticles = inventaire.length;
+    const totalEntrees = inventaire.reduce((s, r) => s + r.entree, 0);
+    const totalSorties = inventaire.reduce((s, r) => s + r.sortie, 0);
+    const totalStock = inventaire.reduce((s, r) => s + r.stockFinal, 0);
+    const rupture = inventaire.filter((r) => r.stockFinal <= 0);
+    const seuilBas = inventaire.filter((r) => r.stockFinal > 0 && r.stockFinal <= 10);
+    const topSorties = [...inventaire].sort((a, b) => b.sortie - a.sortie).slice(0, 5);
+    const maxSortie = Math.max(1, ...inventaire.map((r) => r.sortie));
+    return { totalArticles, totalEntrees, totalSorties, totalStock, rupture, seuilBas, topSorties, maxSortie };
+  }, [inventaire]);
+
+  return (
+    <div style={styles.page}>
+      <header style={styles.header}>
+        <div style={styles.headerLeft}>
+          <div style={styles.logoMark}>
+            <IconBook />
+          </div>
+          <div>
+            <div style={styles.title}>Cahier de Stock</div>
+            <div style={styles.subtitle}>Fournitures scolaires — suivi des entrées &amp; sorties</div>
+          </div>
+        </div>
+        <nav style={styles.nav}>
+          <NavButton active={screen === "saisie"} onClick={() => setScreen("saisie")} icon={<IconPlus />} label="Saisie" />
+          <NavButton active={screen === "inventaire"} onClick={() => setScreen("inventaire")} icon={<IconList />} label="Inventaire" />
+          <NavButton active={screen === "dashboard"} onClick={() => setScreen("dashboard")} icon={<IconDash />} label="Tableau de bord" />
+        </nav>
+      </header>
+
+      <main style={styles.main}>
+        {screen === "saisie" && (
+          <SaisieScreen
+            form={form}
+            setForm={setForm}
+            onSubmit={handleSubmit}
+            mouvements={mouvements}
+            designations={designations}
+            onOpenGestion={() => setShowGestion(true)}
+          />
+        )}
+        {screen === "inventaire" && <InventaireScreen rows={inventaire} />}
+        {screen === "dashboard" && <DashboardScreen stats={stats} />}
+      </main>
+
+      {showGestion && (
+        <GestionDesignationsModal
+          designations={designations}
+          stockInitial={stockInitial}
+          onClose={() => setShowGestion(false)}
+          onAdd={addDesignation}
+          onRename={renameDesignation}
+          onRemove={removeDesignation}
+          onUpdateStock={updateStockInitial}
+        />
+      )}
+
+      {toast && (
+        <div style={{ ...styles.toast, background: toast.type === "error" ? "#B3402A" : "#2A6F6F" }}>
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Écrans ----------------
+
+function SaisieScreen({ form, setForm, onSubmit, mouvements, designations, onOpenGestion }) {
+  const recents = [...mouvements].slice(-6).reverse();
+  return (
+    <div style={styles.twoCol}>
+      <section style={styles.card}>
+        <div style={styles.cardHeadRow}>
+          <div style={styles.eyebrow}>Nouveau mouvement</div>
+          <h2 style={styles.cardTitle}>Enregistrer une entrée ou une sortie</h2>
+        </div>
+
+        <form onSubmit={onSubmit} style={styles.form}>
+          <div style={styles.fieldRow}>
+            <label style={styles.label}>
+              Date
+              <select
+                style={styles.input}
+                value={form.date}
+                onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+              >
+                {DATE_OPTIONS.map((d) => (
+                  <option key={d} value={d}>{formatDate(d)}</option>
+                ))}
+              </select>
+            </label>
+
+            <label style={styles.label}>
+              <span style={styles.labelRow}>
+                Désignation
+                <button type="button" onClick={onOpenGestion} style={styles.linkBtn}>
+                  Gérer la liste
+                </button>
+              </span>
+              <select
+                style={styles.input}
+                value={form.designation}
+                onChange={(e) => setForm((f) => ({ ...f, designation: e.target.value }))}
+              >
+                {designations.length === 0 && <option value="">Aucun article — ajoutez-en un</option>}
+                {designations.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div style={styles.fieldRow}>
+            <label style={styles.label}>
+              Entrée
+              <input
+                style={styles.input}
+                type="number"
+                min="0"
+                placeholder="0"
+                value={form.entree}
+                onChange={(e) => setForm((f) => ({ ...f, entree: e.target.value }))}
+              />
+            </label>
+            <label style={styles.label}>
+              Sortie
+              <input
+                style={styles.input}
+                type="number"
+                min="0"
+                placeholder="0"
+                value={form.sortie}
+                onChange={(e) => setForm((f) => ({ ...f, sortie: e.target.value }))}
+              />
+            </label>
+          </div>
+
+          <button type="submit" style={styles.primaryBtn}>Enregistrer le mouvement</button>
+        </form>
+      </section>
+
+      <section style={styles.card}>
+        <div style={styles.eyebrow}>Journal</div>
+        <h2 style={styles.cardTitle}>Derniers mouvements saisis</h2>
+        <div style={{ marginTop: 14 }}>
+          {recents.length === 0 && <p style={styles.emptyText}>Aucun mouvement enregistré pour l'instant.</p>}
+          {recents.map((m) => (
+            <div key={m.id} style={styles.journalRow}>
+              <span style={styles.journalDate}>{formatDate(m.date)}</span>
+              <span style={styles.journalDesig}>{m.designation}</span>
+              <span style={{ ...styles.journalTag, color: "#2A6F6F" }}>{m.entree > 0 ? `+${m.entree}` : "—"}</span>
+              <span style={{ ...styles.journalTag, color: "#B3402A" }}>{m.sortie > 0 ? `-${m.sortie}` : "—"}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function InventaireScreen({ rows }) {
+  return (
+    <section style={styles.card}>
+      <div style={styles.cardHeadRow}>
+        <div style={styles.eyebrow}>État du stock</div>
+        <h2 style={styles.cardTitle}>Inventaire des fournitures</h2>
+      </div>
+      <div style={styles.tableWrap}>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>Désignation</th>
+              <th style={{ ...styles.th, textAlign: "right" }}>Stock initial</th>
+              <th style={{ ...styles.th, textAlign: "right" }}>Entrée</th>
+              <th style={{ ...styles.th, textAlign: "right" }}>Sortie</th>
+              <th style={{ ...styles.th, textAlign: "right" }}>Stock final</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.designation} className="ms-row" style={styles.tr}>
+                <td style={styles.td}>{r.designation}</td>
+                <td style={{ ...styles.td, textAlign: "right" }}>{r.stockInitial}</td>
+                <td style={{ ...styles.td, textAlign: "right", color: "#2A6F6F", fontWeight: 600 }}>
+                  {r.entree > 0 ? `+${r.entree}` : 0}
+                </td>
+                <td style={{ ...styles.td, textAlign: "right", color: "#B3402A", fontWeight: 600 }}>
+                  {r.sortie > 0 ? `-${r.sortie}` : 0}
+                </td>
+                <td style={{
+                  ...styles.td, textAlign: "right", fontWeight: 700,
+                  color: r.stockFinal <= 0 ? "#B3402A" : r.stockFinal <= 10 ? "#A6790E" : "#1F2A24",
+                }}>
+                  {r.stockFinal}
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr><td colSpan="5" style={{ ...styles.td, textAlign: "center", color: "#9A9279" }}>Aucun article. Ajoutez-en depuis l'écran de saisie.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function DashboardScreen({ stats }) {
+  return (
+    <div>
+      <div style={styles.statGrid}>
+        <StatCard icon={<IconPackage />} label="Articles suivis" value={stats.totalArticles} accent="#2A6F6F" />
+        <StatCard icon={<IconUp />} label="Total entrées" value={`+${stats.totalEntrees}`} accent="#2A6F6F" />
+        <StatCard icon={<IconDown />} label="Total sorties" value={`-${stats.totalSorties}`} accent="#B3402A" />
+        <StatCard icon={<IconList />} label="Stock global" value={stats.totalStock} accent="#A6790E" />
+      </div>
+
+      <div style={styles.twoCol}>
+        <section style={styles.card}>
+          <div style={styles.eyebrow}>Articles les plus sortis</div>
+          <h2 style={styles.cardTitle}>Top des sorties</h2>
+          <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+            {stats.topSorties.length === 0 && <p style={styles.emptyText}>Aucune sortie enregistrée.</p>}
+            {stats.topSorties.map((r) => (
+              <div key={r.designation}>
+                <div style={styles.barLabelRow}>
+                  <span style={styles.barLabel}>{r.designation}</span>
+                  <span style={styles.barValue}>{r.sortie}</span>
+                </div>
+                <div style={styles.barTrack}>
+                  <div style={{ ...styles.barFill, width: `${Math.max(4, (r.sortie / stats.maxSortie) * 100)}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section style={styles.card}>
+          <div style={styles.eyebrow}>Vigilance</div>
+          <h2 style={styles.cardTitle}>Alertes de stock</h2>
+          <div style={{ marginTop: 14 }}>
+            <AlertGroup title="Rupture de stock" color="#B3402A" items={stats.rupture} empty="Aucune rupture de stock pour le moment." />
+            <div style={{ height: 16 }} />
+            <AlertGroup title="Stock bas (≤ 10)" color="#A6790E" items={stats.seuilBas} empty="Aucun article en stock bas." />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function AlertGroup({ title, color, items, empty }) {
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <IconWarning color={color} />
+        <span style={{ fontWeight: 700, color, fontSize: 13, letterSpacing: 0.3 }}>{title}</span>
+      </div>
+      {items.length === 0 ? (
+        <p style={styles.emptyText}>{empty}</p>
+      ) : (
+        <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none" }}>
+          {items.map((r) => (
+            <li key={r.designation} style={styles.alertItem}>
+              <span>{r.designation}</span>
+              <span style={{ fontWeight: 700, color }}>{r.stockFinal}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value, accent }) {
+  return (
+    <div style={styles.statCard}>
+      <div style={{ ...styles.statIcon, color: accent, borderColor: accent }}>{icon}</div>
+      <div>
+        <div style={styles.statValue}>{value}</div>
+        <div style={styles.statLabel}>{label}</div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Modale de gestion des désignations ----------------
+
+function GestionDesignationsModal({ designations, stockInitial, onClose, onAdd, onRename, onRemove, onUpdateStock }) {
+  const [newName, setNewName] = useState("");
+  const [newStock, setNewStock] = useState("");
+  const [editingName, setEditingName] = useState(null);
+  const [editValue, setEditValue] = useState("");
+
+  function submitAdd(e) {
+    e.preventDefault();
+    onAdd(newName, newStock);
+    setNewName("");
+    setNewStock("");
+  }
+
+  return (
+    <div style={styles.modalOverlay} onClick={onClose}>
+      <div style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+        <div style={styles.modalHead}>
+          <div>
+            <div style={styles.eyebrow}>Liste des désignations</div>
+            <h2 style={styles.cardTitle}>Gérer les articles de la liste déroulante</h2>
+          </div>
+          <button onClick={onClose} style={styles.closeBtn} aria-label="Fermer">✕</button>
+        </div>
+
+        <form onSubmit={submitAdd} style={{ ...styles.fieldRow, marginTop: 16 }}>
+          <label style={styles.label}>
+            Nouvel article
+            <input
+              style={styles.input}
+              type="text"
+              placeholder="Ex : Surligneur jaune"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </label>
+          <label style={{ ...styles.label, maxWidth: 140 }}>
+            Stock initial
+            <input
+              style={styles.input}
+              type="number"
+              min="0"
+              placeholder="0"
+              value={newStock}
+              onChange={(e) => setNewStock(e.target.value)}
+            />
+          </label>
+          <button type="submit" style={{ ...styles.primaryBtn, alignSelf: "flex-end", marginTop: 0, width: 130 }}>
+            Ajouter
+          </button>
+        </form>
+
+        <div style={{ marginTop: 20, maxHeight: 320, overflowY: "auto" }}>
+          {designations.length === 0 && <p style={styles.emptyText}>La liste est vide. Ajoutez votre premier article ci-dessus.</p>}
+          {designations.map((d) => (
+            <div key={d} style={styles.gestionRow}>
+              {editingName === d ? (
+                <input
+                  style={{ ...styles.input, flex: 1 }}
+                  value={editValue}
+                  autoFocus
+                  onChange={(e) => setEditValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { onRename(d, editValue); setEditingName(null); }
+                    if (e.key === "Escape") setEditingName(null);
+                  }}
+                />
+              ) : (
+                <span style={{ flex: 1, fontWeight: 600 }}>{d}</span>
+              )}
+
+              <input
+                style={{ ...styles.input, width: 90, textAlign: "right" }}
+                type="number"
+                min="0"
+                value={stockInitial[d] ?? 0}
+                onChange={(e) => onUpdateStock(d, e.target.value)}
+                title="Stock initial"
+              />
+
+              {editingName === d ? (
+                <button
+                  style={styles.smallBtn}
+                  onClick={() => { onRename(d, editValue); setEditingName(null); }}
+                >
+                  OK
+                </button>
+              ) : (
+                <button
+                  className="icon-btn"
+                  style={styles.smallBtnGhost}
+                  onClick={() => { setEditingName(d); setEditValue(d); }}
+                  title="Renommer"
+                >
+                  Renommer
+                </button>
+              )}
+              <button
+                className="icon-btn"
+                style={styles.smallBtnDanger}
+                onClick={() => onRemove(d)}
+                title="Supprimer"
+              >
+                Supprimer
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <p style={{ ...styles.emptyText, marginTop: 16 }}>
+          Les modifications sont enregistrées automatiquement sur cet appareil.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Icônes (SVG inline, sans dépendance) ----------------
+function IconBook() {
+  return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FBF3E3" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>;
+}
+function IconPlus() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/></svg>;
+}
+function IconList() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>;
+}
+function IconDash() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>;
+}
+function IconPackage() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>;
+}
+function IconUp() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>;
+}
+function IconDown() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>;
+}
+function IconWarning({ color }) {
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>;
+}
+
+function NavButton({ active, onClick, icon, label }) {
+  return (
+    <button onClick={onClick} style={{ ...styles.navBtn, ...(active ? styles.navBtnActive : {}) }}>
+      {icon}{label}
+    </button>
+  );
+}
+
+// ---------------- Styles (thème "cahier d'écolier") ----------------
+const PAPER = "#FBF3E3";
+const PAPER_DARK = "#F4EAD4";
+const INK = "#1F2A24";
+const RULE = "#D9CBA8";
+const TEAL = "#2A6F6F";
+const RED = "#B3402A";
+
+const styles = {
+  page: {
+    minHeight: "100vh",
+    background: PAPER,
+    backgroundImage: "repeating-linear-gradient(180deg, transparent 0px, transparent 27px, rgba(184,160,109,0.18) 28px)",
+    fontFamily: "'Space Grotesk', sans-serif",
+    color: INK,
+    paddingBottom: 40,
+  },
+  header: {
+    display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap",
+    gap: 16, padding: "20px 28px", borderBottom: `3px solid ${RED}`, background: PAPER,
+    position: "sticky", top: 0, zIndex: 10,
+  },
+  headerLeft: { display: "flex", alignItems: "center", gap: 12 },
+  logoMark: {
+    width: 40, height: 40, borderRadius: 8, background: INK, display: "flex",
+    alignItems: "center", justifyContent: "center", flexShrink: 0, transform: "rotate(-3deg)",
+  },
+  title: { fontFamily: "'Archivo Black', sans-serif", fontSize: 20, letterSpacing: 0.3, lineHeight: 1.1 },
+  subtitle: { fontSize: 12.5, color: "#6B6450", marginTop: 2 },
+  nav: { display: "flex", gap: 8, flexWrap: "wrap" },
+  navBtn: {
+    display: "flex", alignItems: "center", gap: 7, padding: "9px 16px", borderRadius: 999,
+    border: `1.5px solid ${RULE}`, background: "transparent", color: "#6B6450",
+    fontSize: 13.5, fontWeight: 600, cursor: "pointer", transition: "all .15s ease",
+  },
+  navBtnActive: { background: INK, color: PAPER, borderColor: INK },
+  main: { maxWidth: 1080, margin: "0 auto", padding: "28px 28px 0" },
+  twoCol: { display: "grid", gridTemplateColumns: "1.1fr 1fr", gap: 24 },
+  card: {
+    background: "#FFFDF8", border: `1.5px solid ${RULE}`, borderRadius: 14, padding: "24px 26px",
+    boxShadow: "0 2px 0 rgba(31,42,36,0.04)", marginBottom: 24,
+  },
+  cardHeadRow: { marginBottom: 18 },
+  eyebrow: { fontSize: 11.5, fontWeight: 700, letterSpacing: 1.2, textTransform: "uppercase", color: TEAL, marginBottom: 6 },
+  cardTitle: { fontFamily: "'Archivo Black', sans-serif", fontSize: 19, margin: 0, lineHeight: 1.25 },
+  form: { display: "flex", flexDirection: "column", gap: 16 },
+  fieldRow: { display: "flex", gap: 14, flexWrap: "wrap" },
+  label: { flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, fontWeight: 600, color: "#6B6450", minWidth: 140 },
+  labelRow: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+  linkBtn: {
+    background: "none", border: "none", color: TEAL, fontWeight: 700, fontSize: 11.5,
+    cursor: "pointer", textDecoration: "underline", padding: 0,
+  },
+  input: { padding: "11px 12px", borderRadius: 9, border: `1.5px solid ${RULE}`, fontSize: 14.5, color: INK, background: "#fff" },
+  primaryBtn: {
+    marginTop: 4, padding: "13px 18px", borderRadius: 10, border: "none", background: TEAL,
+    color: PAPER, fontWeight: 700, fontSize: 14.5, cursor: "pointer", letterSpacing: 0.2,
+  },
+  emptyText: { fontSize: 13.5, color: "#9A9279", fontStyle: "italic" },
+  journalRow: {
+    display: "grid", gridTemplateColumns: "70px 1fr 50px 50px", gap: 10, alignItems: "center",
+    padding: "9px 0", borderBottom: `1px dashed ${RULE}`, fontSize: 13,
+  },
+  journalDate: { color: "#9A9279", fontSize: 12 },
+  journalDesig: { fontWeight: 600 },
+  journalTag: { fontWeight: 700, textAlign: "right" },
+  tableWrap: { overflowX: "auto" },
+  table: { width: "100%", borderCollapse: "collapse" },
+  th: {
+    textAlign: "left", fontSize: 11.5, letterSpacing: 0.8, textTransform: "uppercase",
+    color: "#6B6450", padding: "10px 12px", borderBottom: `2px solid ${INK}`,
+  },
+  tr: { transition: "background .12s ease" },
+  td: { padding: "11px 12px", borderBottom: `1px solid ${RULE}`, fontSize: 14 },
+  statGrid: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginBottom: 24 },
+  statCard: {
+    background: "#FFFDF8", border: `1.5px solid ${RULE}`, borderRadius: 14, padding: "18px 18px",
+    display: "flex", alignItems: "center", gap: 14,
+  },
+  statIcon: {
+    width: 38, height: 38, borderRadius: 10, border: "2px solid", display: "flex",
+    alignItems: "center", justifyContent: "center", flexShrink: 0,
+  },
+  statValue: { fontFamily: "'Archivo Black', sans-serif", fontSize: 22 },
+  statLabel: { fontSize: 11.5, color: "#6B6450", marginTop: 2 },
+  barLabelRow: { display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 5 },
+  barLabel: { fontWeight: 600 },
+  barValue: { fontWeight: 700, color: RED },
+  barTrack: { height: 9, background: PAPER_DARK, borderRadius: 6, overflow: "hidden" },
+  barFill: { height: "100%", background: TEAL, borderRadius: 6 },
+  alertItem: { display: "flex", justifyContent: "space-between", fontSize: 13.5, padding: "7px 0", borderBottom: `1px dashed ${RULE}` },
+  toast: {
+    position: "fixed", bottom: 24, right: 24, left: 24, color: "#fff", padding: "13px 20px",
+    borderRadius: 10, fontSize: 13.5, fontWeight: 600, boxShadow: "0 6px 18px rgba(0,0,0,0.18)",
+    zIndex: 50, maxWidth: 420, marginLeft: "auto",
+  },
+  modalOverlay: {
+    position: "fixed", inset: 0, background: "rgba(31,42,36,0.45)", display: "flex",
+    alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16,
+  },
+  modalCard: {
+    background: "#FFFDF8", borderRadius: 16, padding: "26px 26px 22px", width: "100%",
+    maxWidth: 560, maxHeight: "88vh", overflowY: "auto", border: `1.5px solid ${RULE}`,
+    boxShadow: "0 20px 50px rgba(0,0,0,0.25)",
+  },
+  modalHead: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 },
+  closeBtn: {
+    background: PAPER_DARK, border: "none", width: 32, height: 32, borderRadius: 8,
+    fontSize: 15, cursor: "pointer", color: INK, flexShrink: 0,
+  },
+  gestionRow: {
+    display: "flex", alignItems: "center", gap: 8, padding: "10px 0",
+    borderBottom: `1px dashed ${RULE}`, flexWrap: "wrap",
+  },
+  smallBtn: { background: TEAL, color: "#fff", border: "none", borderRadius: 7, padding: "7px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" },
+  smallBtnGhost: { background: "transparent", color: TEAL, border: `1.5px solid ${TEAL}`, borderRadius: 7, padding: "7px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" },
+  smallBtnDanger: { background: "transparent", color: RED, border: `1.5px solid ${RED}`, borderRadius: 7, padding: "7px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" },
+};
+
+// Responsive : empile les colonnes sur petit écran
+const mq = window.matchMedia("(max-width: 760px)");
+function applyResponsive() {
+  if (mq.matches) {
+    styles.twoCol.gridTemplateColumns = "1fr";
+    styles.statGrid.gridTemplateColumns = "repeat(2, 1fr)";
+    styles.main.padding = "20px 16px 0";
+    styles.header.padding = "16px 18px";
+  } else {
+    styles.twoCol.gridTemplateColumns = "1.1fr 1fr";
+    styles.statGrid.gridTemplateColumns = "repeat(4, 1fr)";
+    styles.main.padding = "28px 28px 0";
+    styles.header.padding = "20px 28px";
+  }
+}
+applyResponsive();
+mq.addEventListener("change", () => { applyResponsive(); ReactDOM.render(<App />, document.getElementById("root")); });
+
+ReactDOM.render(<App />, document.getElementById("root"));
+</script>
+
+<script>
+  // ---------- Manifeste PWA généré en mémoire (pas de fichier séparé) ----------
+  const manifest = {
+    name: "Cahier de Stock — Fournitures scolaires",
+    short_name: "Cahier de Stock",
+    description: "Gestion des entrées et sorties de fournitures scolaires",
+    start_url: "./",
+    display: "standalone",
+    background_color: "#FBF3E3",
+    theme_color: "#1F2A24",
+    orientation: "portrait-primary",
+    icons: [
+      {
+        src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%231F2A24'/%3E%3Ctext x='50' y='66' font-size='55' text-anchor='middle' fill='%23FBF3E3' font-family='sans-serif'%3EC%3C/text%3E%3C/svg%3E",
+        sizes: "192x192",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+      {
+        src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%231F2A24'/%3E%3Ctext x='50' y='66' font-size='55' text-anchor='middle' fill='%23FBF3E3' font-family='sans-serif'%3EC%3C/text%3E%3C/svg%3E",
+        sizes: "512x512",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+    ],
+  };
+  const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
+  document.getElementById("pwa-manifest").setAttribute("href", URL.createObjectURL(manifestBlob));
+
+  // ---------- Service worker généré en mémoire (pas de fichier séparé) ----------
+  // Mise en cache de la page et de ses dépendances pour un fonctionnement hors connexion.
+  const SW_SOURCE = `
+    const CACHE_NAME = "cahier-stock-cache-v1";
+    const ASSETS_TO_CACHE = [
+      self.registration.scope,
+      "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;500;600;700&display=swap",
+      "https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js",
+    ];
+
+    self.addEventListener("install", (event) => {
+      event.waitUntil(
+        caches.open(CACHE_NAME).then((cache) =>
+          Promise.all(
+            ASSETS_TO_CACHE.map((url) =>
+              fetch(url, { mode: "cors" }).then((r) => cache.put(url, r)).catch(() => {})
+            )
+          )
+        )
+      );
+      self.skipWaiting();
+    });
+
+    self.addEventListener("activate", (event) => {
+      event.waitUntil(
+        caches.keys().then((keys) =>
+          Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        )
+      );
+      self.clients.claim();
+    });
+
+    self.addEventListener("fetch", (event) => {
+      if (event.request.method !== "GET") return;
+      event.respondWith(
+        caches.match(event.request).then((cached) => {
+          const network = fetch(event.request)
+            .then((response) => {
+              if (response && response.status === 200) {
+                const clone = response.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              }
+              return response;
+            })
+            .catch(() => cached);
+          return cached || network;
+        })
+      );
+    });
+  `;
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      const swBlob = new Blob([SW_SOURCE], { type: "application/javascript" });
+      const swUrl = URL.createObjectURL(swBlob);
+      navigator.serviceWorker.register(swUrl).catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
+
